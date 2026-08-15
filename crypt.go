@@ -50,12 +50,14 @@ const (
 	MD5                 // import github.com/tredoe/crypt/md5_crypt
 	SHA256              // import github.com/tredoe/crypt/sha256_crypt
 	SHA512              // import github.com/tredoe/crypt/sha512_crypt
+	DES                 // import github.com/tredoe/crypt/des_crypt
 	maxCrypt
 )
 
 var (
-	crypts        = make([]func() Crypter, maxCrypt)
-	cryptPrefixes = make([]string, maxCrypt)
+	crypts             = make([]func() Crypter, maxCrypt)
+	cryptPrefixes      = make([]string, maxCrypt)
+	fallbackValidators = make([]func(string) bool, maxCrypt)
 )
 
 // * * *
@@ -63,12 +65,20 @@ var (
 // New returns a new crypter.
 func New(c Crypt) Crypter { return c.New() }
 
-// NewFromHash returns a new Crypter using the prefix in the given hashed key.
+// NewFromHash returns a new Crypter using the prefix in the given hashed key, or matching fallback validator.
 func NewFromHash(hashedKey string) (Crypter, error) {
 	for i := range cryptPrefixes {
 		prefix := cryptPrefixes[i]
 
-		if crypts[i] != nil && strings.HasPrefix(hashedKey, prefix) {
+		if prefix != "" && crypts[i] != nil && strings.HasPrefix(hashedKey, prefix) {
+			c := Crypt(uint(i))
+			return c.New(), nil
+		}
+	}
+
+	for i := range fallbackValidators {
+		v := fallbackValidators[i]
+		if v != nil && crypts[i] != nil && v(hashedKey) {
 			c := Crypt(uint(i))
 			return c.New(), nil
 		}
@@ -81,7 +91,7 @@ func NewFromHash(hashedKey string) (Crypter, error) {
 
 	nDollar := strings.Count(hashedKey, "$")
 
-	if hashedKey[0] != '$' || nDollar < 3 || nDollar > 4 {
+	if len(hashedKey) == 0 || hashedKey[0] != '$' || nDollar < 3 || nDollar > 4 {
 		return nil, ErrUnknown
 	}
 	return nil, UnknownError(hashedKey)
@@ -113,4 +123,14 @@ func RegisterCrypt(c Crypt, f func() Crypter, prefix string) {
 	}
 	crypts[c] = f
 	cryptPrefixes[c] = prefix
+}
+
+// RegisterFallback registers a fallback validator function for prefixless
+// crypt functions (such as traditional DES crypt).
+func RegisterFallback(c Crypt, f func() Crypter, validator func(string) bool) {
+	if c >= maxCrypt {
+		panic(ErrUnknown)
+	}
+	crypts[c] = f
+	fallbackValidators[c] = validator
 }
